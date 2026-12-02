@@ -28,7 +28,7 @@ def main():
     canales = json.loads((AQUI / "gangaclips.json").read_text(encoding="utf-8"))
     for c in canales:
         slug = c.get("kick")
-        if not slug: continue
+        if not slug or c.get("pausado"): continue  # pausado a mano en gangaclips.json
         hasta = (c.get("campana") or {}).get("hasta")
         if hasta and datetime.date.today().isoformat() > hasta: continue  # campaña vencida: ya no paga
         estado = AQUI / "estado" / f"{slug}.json"  # un archivo por streamer (los robots corren en paralelo)
