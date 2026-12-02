@@ -971,6 +971,9 @@ def procesar(canal, n, vod_idx=None):
     est = json.loads(archivo.read_text(encoding="utf-8")) if archivo.exists() else {}
     hechos = set(est.get(slug, []))
     vivo = est.setdefault("en_vivo", {})  # {slug del live: último segundo ya revisado} → clips MIENTRAS sigue el live
+    import time
+    tope = canal.get("clips_dia", 2)  # máximo de clips por streamer en 24 h: pocos y muy buenos (mejor para el alcance)
+    entregas = [t for t in est.get("entregas", []) if time.time() - t < 86400]
     todos = lives(slug)
     vids = [v for v in todos if not v.get("is_live")]
     if vod_idx is not None: vids = [vids[vod_idx]]
@@ -1010,16 +1013,21 @@ def procesar(canal, n, vod_idx=None):
         if FIJO[0]: cuantos = n
         print(f"  clips a sacar: {cuantos}", flush=True)
         chat = chat_picos(slug, v, max(0, desde - 60), hasta) if not FIJO[0] else ""  # dónde explotó el chat (risas, hype)
-        try: elegidos = escoger(nombre, v["session_title"], ventana, cuantos, chat=chat)
-        except Exception as e:
+        if len(entregas) >= tope:
+            print(f"  ya van {tope} clips de {nombre} en 24 h; este tramo se salta", flush=True); elegidos = []
+        else:
+          try: elegidos = escoger(nombre, v["session_title"], ventana, cuantos, chat=chat)
+          except Exception as e:
             print("  x la IA no respondió:", e, flush=True); elegidos = []
             avisar("ia_sin_cupo", f"🤖 La IA (Gemini y Groq) no respondió y no se pudieron escoger clips de {nombre}. "
                                   f"Suele ser falta de cupo; se reintenta solo en la próxima vuelta.")
         # en vivo: no cortar momentos pegados al borde (todavía no se ven completos)
         elegidos = [c for c in elegidos if c["inicio"] >= desde - 60 and (not en_vivo or c["fin"] <= hasta - 20)]
+        elegidos.sort(key=lambda c: -int(c.get("puntaje") or 0))  # si hay más de los que caben, salen los mejores
         print("  la IA escogió:", len(elegidos), flush=True)
         stream = base + "/720p60/playlist.m3u8"
         for i, c in enumerate(elegidos):
+            if len(entregas) >= tope: print(f"  tope de {tope} clips en 24 h", flush=True); break
             t = TMP / v["slug"] / str(i)
             shutil.rmtree(t, ignore_errors=True)
             try:
@@ -1041,7 +1049,7 @@ def procesar(canal, n, vod_idx=None):
                                  f"1️⃣ Guárdalo y súbelo a Quanty → Clips → + Subir clip (cuenta {camp.get('cuenta', '')}) para que lo aprueben\n"
                                  f"2️⃣ Cuando lo aprueben, publícalo en TikTok desde {camp.get('cuenta', '')} (NO en gangaclips) con el texto de abajo\n"
                                  f"3️⃣ Pega el enlace del TikTok en Quanty\n\n{texto_c}", bot=BOT)
-                    TG.copiable(texto_c, bot=BOT)
+                    TG.copiable(texto_c, bot=BOT); entregas.append(time.time())
                     continue
                 hechas = {}
                 # publicar solo (IG + página de FB): pocos al día y espaciados; si no toca, te llega a Telegram para que decidas
@@ -1056,6 +1064,7 @@ def procesar(canal, n, vod_idx=None):
                 aviso = f"⚠️ Publicar a mano: {', '.join(faltan)}" if faltan else "✅ Publicado en IG y FB · TikTok: dale Publicar en tus borradores"
                 TG.enviar(f, f"⭐ {nombre}{' 🔴 EN VIVO' if en_vivo else ''} · puntaje {puntaje}/10\n\n{texto}\n\n{redes + chr(10) if redes else ''}{aviso}", bot=BOT)
                 TG.copiable(texto, bot=BOT)  # un toque en Telegram = texto copiado para pegarlo en TikTok
+                entregas.append(time.time())
                 notas.append(f"{f.name}\n{c['titulo']} {' '.join(c.get('hashtags', []))}\n"
                              f"Crédito: {nombre} en vivo en kick.com/{slug}\n")
             except Exception as e:
@@ -1063,7 +1072,7 @@ def procesar(canal, n, vod_idx=None):
         if en_vivo: vivo[v["slug"]] = max(desde, hasta - 20)
         else: hechos.add(v["slug"]); vivo.pop(v["slug"], None)
         shutil.rmtree(TMP / v["slug"], ignore_errors=True)
-    est[slug] = sorted(hechos)
+    est[slug] = sorted(hechos); est["entregas"] = entregas
     archivo.parent.mkdir(parents=True, exist_ok=True)
     archivo.write_text(json.dumps(est, indent=1, ensure_ascii=False), encoding="utf-8")
     if notas:
