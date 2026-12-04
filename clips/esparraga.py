@@ -377,12 +377,14 @@ def editar(video, plan_, pals, d, dst):
 def entregar(f, idea, r):
     ciudad = re.sub(r"\W", "", r.get("ciudad") or "Madrid") or "Madrid"
     tags = f"#España 🇪🇸 #{ciudad} #emprendimiento #dubai"
-    ig = f"{r['descripcion']}\n\n{CUENTA}\n\n{tags}"
+    # regla de la campaña: la PRIMERA línea de la descripción es la mención a Carlos (y en IG además se le etiqueta)
+    ig = f"Cuenta principal: {CUENTA}\n\n{r['descripcion']}\n\n{tags}"
+    otras = f"Sigueme en Instagram: {CUENTA}\n\n{r['descripcion']}\n\n{tags}"
     otras = f"{r['descripcion']}\n\n👉 Sigueme en instagram: {CUENTA}\n\n{tags}"
     C.TG.enviar(f, f"🥦 CARLOS ESPARRAGA · idea «{idea['id']}» · puntaje {r.get('puntaje', '?')}/10\n\n"
                    f"Súbelo A MANO en IG, TikTok y YouTube (cuentas de Carlos) a las 8:00 a.m. o 2:00 p.m. de Colombia "
                    f"(14:00 / 20:00 España).\n📍 Ubicación: {ciudad}, España · 🎵 si le pones música, que sea tendencia en España.\n"
-                   "Abajo van los dos textos para copiar: 1️⃣ Instagram  2️⃣ TikTok y YouTube", bot=C.BOT)
+                   "Abajo van los dos textos para copiar: 1️⃣ Instagram (además ETIQUETA a Carlos en el post)  2️⃣ TikTok y YouTube", bot=C.BOT)
     C.TG.copiable(ig, bot=C.BOT)
     C.TG.copiable(otras, bot=C.BOT)
 
