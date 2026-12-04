@@ -326,6 +326,7 @@ def main():
                 print("  ✓ entregado", flush=True)
             except Exception as e:
                 print("  x", idea["id"], e, flush=True)
+                if "Drive no dejó" in str(e): continue  # cupo de descargas de Drive agotado: se reintenta otro día
                 C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
             if idea["id"] not in hechas: hechas.append(idea["id"])
     est.write_text(json.dumps(hechas, indent=1, ensure_ascii=False), encoding="utf-8")
