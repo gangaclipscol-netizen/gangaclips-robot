@@ -399,7 +399,7 @@ def main():
     cola = [i for i in ideas if i["id"] == a.id] if a.id else [i for i in ideas if i["id"] not in hechas]
     if not cola:
         C.TG.texto("🥦 Carlos Esparraga: ya se usaron TODAS las ideas. Pásame las nuevas que comparta el equipo.", bot=C.BOT); return
-    listos, bajados = 0, {}
+    listos, bajados, sin_drive = 0, {}, []
     with tempfile.TemporaryDirectory() as d:
         for idea in cola:
             if listos >= a.n: break
@@ -418,10 +418,15 @@ def main():
                 print("  ✓ entregado", flush=True)
             except Exception as e:
                 print("  x", idea["id"], e, flush=True)
-                if "Drive no dejó" in str(e): continue  # cupo de descargas de Drive agotado: se reintenta otro día
+                if "Drive no dejó" in str(e):  # cupo de descargas de Drive agotado: se reintenta otro día
+                    sin_drive.append(idea["id"]); continue
                 C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
             if idea["id"] not in hechas: hechas.append(idea["id"])
     est.write_text(json.dumps(hechas, indent=1, ensure_ascii=False), encoding="utf-8")
+    if listos < a.n and sin_drive:  # nunca quedarse callado: avisar por qué no llegó el clip
+        C.TG.texto(f"🥦 Carlos Esparraga: hoy no pude hacer {a.n - listos} clip(s). Google Drive tiene agotado el límite de "
+                   f"descargas de esos vídeos ({', '.join(sin_drive[:5])}) porque los bajan muchos clippers. Quedan en la "
+                   "cola y el bot los reintenta solo cada madrugada.", bot=C.BOT)
 
 
 if __name__ == "__main__":
