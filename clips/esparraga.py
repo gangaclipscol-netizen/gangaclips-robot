@@ -90,7 +90,9 @@ def plan(idea, pals, total):
          "Haz el MEJOR reel posible con esa idea:\n"
          "- Respeta los minutos de la idea (pueden ser aproximados). Si junta partes, usa varios tramos.\n"
          "- 15 a 60 s en total. Quita silencios, relleno y lo que no aporta. Que empiece con algo que enganche y "
-         "termine justo en el remate (la risa, la frase fuerte), sin cortar una frase a la mitad.\n"
+         "termine justo en el remate (la risa, la frase fuerte). PROHIBIDO cortar cuando aún va a seguir hablando: "
+         "el último tramo acaba cuando TERMINA la idea completa (la frase final y la reacción), nunca a mitad de una "
+         "explicación; si la idea es larga, mejor 60 s completos que 30 s inconclusos.\n"
          "- 'gancho': el texto de arriba en pantalla, 4 a 12 palabras, en ESPAÑOL DE ESPAÑA (tío, flipar, pasta, "
          "mola, piso, coche…), estilo POV o frase curiosa, como sugiere la idea. Sin groserías, sin emojis, nada "
          "ofensivo ni polémica forzada; Carlos siempre queda como alguien exitoso y con buena imagen.\n"
@@ -98,21 +100,29 @@ def plan(idea, pals, total):
          "una ciudad española si encaja. Sin hashtags.\n"
          "- 'ciudad': una ciudad de España para el hashtag (Madrid, Barcelona, Valencia, Sevilla, Málaga).\n"
          "- 'puntaje': 1-10, qué tan viral queda.\n"
+         "- 'impactante': true si el gancho es fuerte/impactante (dinero loco, algo que deja con la boca abierta, "
+         "una frase brutal); entonces se le pone 💀 al final. false si es normal.\n"
          'Responde SOLO un JSON: {"tramos": [[inicio_s, fin_s], ...], "gancho": "...", "descripcion": "...", '
-         '"ciudad": "...", "puntaje": n}')
+         '"ciudad": "...", "puntaje": n, "impactante": true|false}')
     r = json.loads(re.search(r"\{.*\}", C.ia(p), re.S).group(0))
     tramos = []
     for a, b in r.get("tramos") or []:
         a, b = max(0.0, float(a)), min(total, float(b))
         dentro = [w for w in pals if w[1] >= a - 0.5 and w[2] <= b + 0.5]  # cortar en límites de palabras
-        if dentro: a, b = max(0.0, dentro[0][1] - 0.15), min(total, dentro[-1][2] + 0.4)
+        if dentro:
+            a = max(0.0, dentro[0][1] - 0.15)
+            # no dejarlo inconcluso: seguir hasta que acabe la frase (punto final o una pausa clara), máx. 15 s más
+            k = pals.index(dentro[-1])
+            while (k + 1 < len(pals) and not re.search(r"[.?!…]$", pals[k][0]) and pals[k + 1][1] - pals[k][2] < 1.0
+                   and pals[k + 1][2] - dentro[-1][2] <= 15): k += 1
+            b = min(total, pals[k][2] + 0.5)
         if b - a >= 1: tramos.append((a, b))
     if not tramos: raise RuntimeError("la IA no dio tramos")
     r["tramos"] = tramos
     return r
 
 
-def placa(gancho, dst, vertical, y_video):
+def placa(gancho, dst, vertical, y_video, calavera=False):
     """Texto de arriba (Poppins ExtraBold, blanco): en vídeo horizontal va sobre el negro; en vertical, en una franja negra."""
     from PIL import Image, ImageDraw, ImageFont
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
@@ -128,9 +138,24 @@ def placa(gancho, dst, vertical, y_video):
     alto = len(ls) * int(tam * 1.25)
     y = (y_video - alto) // 2 if not vertical else 230
     if vertical: d.rounded_rectangle((50, y - 28, W - 50, y + alto + 22), 26, fill=(0, 0, 0, 215))
-    for l in ls:
-        d.text(((W - d.textlength(l, font=f)) / 2, y), l, font=f, fill="white"); y += int(tam * 1.25)
+    for i, l in enumerate(ls):
+        x = (W - d.textlength(l, font=f) - (tam + 12 if calavera and i == len(ls) - 1 else 0)) / 2
+        d.text((x, y), l, font=f, fill="white")
+        if calavera and i == len(ls) - 1:  # 💀 al final del título (dibujo de Twemoji: la fuente no trae emojis)
+            em = _calavera(tam)
+            if em: im.alpha_composite(em, (int(x + d.textlength(l, font=f) + 12), int(y + tam * 0.18)))
+        y += int(tam * 1.25)
     im.save(dst)
+
+
+def _calavera(tam):
+    try:
+        import io, urllib.request
+        from PIL import Image
+        b = urllib.request.urlopen("https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f480.png", timeout=30).read()
+        return Image.open(io.BytesIO(b)).convert("RGBA").resize((tam, tam))
+    except Exception as e:
+        print("  sin 💀:", e, flush=True); return None
 
 
 def subtitulos(pals, dst, margen):
@@ -138,7 +163,7 @@ def subtitulos(pals, dst, margen):
     cab = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n"
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
            "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-           f"Style: S,Poppins,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,80,80,{margen},1\n\n"
+           f"Style: S,Poppins,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,{margen},1\n\n"
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     t = lambda s: f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{s % 60:05.2f}"
     grupos, g = [], []
@@ -175,7 +200,7 @@ def editar(video, plan_, pals, d, dst):
         hv = round(W * 3 / 4); yv = (H - hv) // 2 - 60
         fc = (f"[0:v]crop='min(iw,ih*4/3)':ih,scale={W}:{hv},setsar=1[m];color=black:s={W}x{H}:r=30[bg];"
               f"[bg][m]overlay=0:{yv}:shortest=1[x]"); margen = H - (yv + hv) - 190
-    placa(plan_["gancho"], d / "placa.png", vertical, yv)
+    placa(plan_["gancho"], d / "placa.png", vertical, yv, bool(plan_.get("impactante")))
     subtitulos(subs, d / "subs.ass", margen)
     fc += f";[x][1:v]overlay=0:0,subtitles=subs.ass:fontsdir={FUENTES.as_posix()},format=yuv420p[v]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "junto.mp4", "-i", "placa.png", "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
