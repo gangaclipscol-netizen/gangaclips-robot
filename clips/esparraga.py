@@ -20,6 +20,9 @@ FUENTES = Path(os.environ.get("ESPARRAGA_FUENTES", AQUI / "fuentes"))
 F_BOLD, F_XBOLD = str(FUENTES / "Poppins-Bold.ttf"), str(FUENTES / "Poppins-ExtraBold.ttf")
 W, H = C.W, C.H
 CUENTA = "@Carlos_espaarraga4"
+VOCABULARIO = ("Carlos Esparraga, Ana, Darío, Dubái, Burj Khalifa, Dubai Marina, Downtown, Palm Jumeirah, Antequera, Málaga, "
+               "Barcelona, Madrid, SMMA, IA, Lamborghini, Porsche, BMW M3, Ferrari, Rolex, Patek Philippe, Audemars Piguet, "
+               "Mercedes G63, Rolls-Royce, real estate, cash, bitcoin, millonario, piso, apartamento, rusa, tío, tía.")
 
 
 def bajar_drive(archivo, dst):
@@ -63,7 +66,7 @@ def palabras(video, d, trozo=600):
                     r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": "Bearer " + k},
                                       files={"file": ("a.mp3", a, "audio/mpeg")},
                                       data={"model": "whisper-large-v3", "language": "es", "response_format": "verbose_json",
-                                            "timestamp_granularities[]": "word"}, timeout=300).json()
+                                            "prompt": VOCABULARIO, "timestamp_granularities[]": "word"}, timeout=300).json()
                 out += [(w["word"].strip(), float(w["start"]) + ini, float(w["end"]) + ini) for w in r.get("words", []) if w.get("word", "").strip()]
                 break
             except Exception as e:
@@ -158,6 +161,29 @@ def _calavera(tam):
         print("  sin 💀:", e, flush=True); return None
 
 
+def corregir(pals):
+    """Subtítulos sin faltas: la IA corrige nombres propios, marcas, lugares y tildes ('burkhalifa' → 'Burj Khalifa').
+    Solo cambia la escritura de cada palabra; los tiempos se quedan igual."""
+    if not pals: return pals
+    lista = "\n".join(f"{i}: {w}" for i, (w, _, _) in enumerate(pals))
+    try:
+        r = json.loads(re.search(r"\{.*\}", C.ia(
+            "Estas son las palabras (numeradas) de los subtítulos de un vídeo de Carlos Esparraga, empresario español que "
+            f"vive en Dubái. Vocabulario que suele salir: {VOCABULARIO}\n\n{lista}\n\n"
+            "Corrige SOLO las palabras mal escritas: nombres propios, marcas, lugares (Burj Khalifa, Dubái…), palabras "
+            "pegadas o partidas, tildes y mayúsculas de nombres. No cambies lo que dijo ni el orden, no quites groserías, "
+            "no traduzcas. Si una palabra junta dos (ej. 'burkhalifa'), devuélvela como 'Burj Khalifa'. "
+            'Responde SOLO un JSON {"número": "palabra corregida"} con las que cambian ({} si ninguna).'), re.S).group(0))
+        out = list(pals)
+        for k, v in r.items():
+            i = int(k)
+            if 0 <= i < len(out) and str(v).strip(): out[i] = (str(v).strip(), out[i][1], out[i][2])
+        print(f"  ortografía: {len(r)} correcciones {dict(list(r.items())[:8])}", flush=True)
+        return out
+    except Exception as e:
+        print("  x revisión de ortografía:", e, flush=True); return pals
+
+
 def subtitulos(pals, dst, margen):
     """Subtítulos limpios: Poppins Bold blanco, 3 palabras, la que suena en amarillo."""
     cab = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n"
@@ -201,7 +227,7 @@ def editar(video, plan_, pals, d, dst):
         fc = (f"[0:v]crop='min(iw,ih*4/3)':ih,scale={W}:{hv},setsar=1[m];color=black:s={W}x{H}:r=30[bg];"
               f"[bg][m]overlay=0:{yv}:shortest=1[x]"); margen = H - (yv + hv) - 190
     placa(plan_["gancho"], d / "placa.png", vertical, yv, bool(plan_.get("impactante")))
-    subtitulos(subs, d / "subs.ass", margen)
+    subtitulos(corregir(subs), d / "subs.ass", margen)
     fc += f";[x][1:v]overlay=0:0,subtitles=subs.ass:fontsdir={FUENTES.as_posix()},format=yuv420p[v]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "junto.mp4", "-i", "placa.png", "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
                     "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-af", "loudnorm=I=-14:TP=-1.5",
