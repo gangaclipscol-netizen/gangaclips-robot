@@ -62,7 +62,7 @@ def obtener(archivo, dst, video=True):
     bajar_drive(archivo, crudo)
     if video:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(crudo), "-vf", "scale='if(gt(ih,iw),min(iw,1080),-2)':'if(gt(ih,iw),-2,min(ih,1080))'",
-                        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                         "-movflags", "+faststart", str(dst)], check=True)
         crudo.unlink()
     else:
@@ -81,6 +81,7 @@ def espejo(ideas):
     (cupo agotado) se reintenta en la próxima pasada."""
     ya = en_almacen(); nuevos = fallos = 0
     pendientes = [(i["archivo"], ".mp4", True) for i in {x["archivo"]: x for x in ideas}.values() if i["archivo"] + ".mp4" not in ya]
+    pendientes += [(i, ".mp4", True) for i in brolls() if i + ".mp4" not in ya]
     for animo in ANIMOS:
         try:
             sub = next(i for n, i, c in drive_lista(MUSICA) if c and n.upper() == ANIMOS[animo].upper())
@@ -100,7 +101,7 @@ def espejo(ideas):
 
 MUSICA = os.environ.get("ESPARRAGA_MUSICA", "1DL389BIrse_qBL_CAJiMIbh5Lb6QQm2V")  # Drive "MÚSICA VIRAL" de la campaña
 ANIMOS = {"casual": "CASUAL", "top": "MÚSICA QUE EXPLOTA TOP", "suspense": "SUSPENSE/INMERSIÓN", "emocional": "TRISTE/EMOCIONAL",
-          "epica": "ÉPICA"}  # "FUNK (MUY QUEMADA)" no se usa
+          "epica": "ÉPICA", "funk": "FUNK (MUY QUEMADA)"}  # funk: solo en los edits con momentos 💀
 
 
 def drive_lista(carpeta):
@@ -213,10 +214,14 @@ def plan(idea, pals, total):
          "- 'ciudad': una ciudad de España para el hashtag (Madrid, Barcelona, Valencia, Sevilla, Málaga).\n"
          "- 'puntaje': 1-10, qué tan viral queda.\n"
          "- 'musica': el ánimo de la música de fondo: casual, top (la que explota), suspense, emocional o epica.\n"
+         "- 'momentos': 0 a 3 segundos (del vídeo original, según la transcripción) justo DESPUÉS de una frase brutal o "
+         "un remate (cifra loca, respuesta que deja callado al otro, revelación) donde queda perfecta una pausa "
+         "dramática de 1 s con 💀 y golpe de bajo, como en los edits virales de Carlos. Solo si de verdad impacta; "
+         "[] si el clip no lo pide. Nunca a mitad de frase.\n"
          "- 'impactante': true si el gancho es fuerte/impactante (dinero loco, algo que deja con la boca abierta, "
          "una frase brutal); entonces se le pone 💀 al final. false si es normal.\n"
          'Responde SOLO un JSON: {"tramos": [[inicio_s, fin_s], ...], "gancho": "...", "descripcion": "...", '
-         '"ciudad": "...", "puntaje": n, "musica": "...", "impactante": true|false}')
+         '"ciudad": "...", "puntaje": n, "musica": "...", "momentos": [s, ...], "impactante": true|false}')
     r = json.loads(re.search(r"\{.*\}", C.ia(p), re.S).group(0))
     tramos = []
     for a, b in r.get("tramos") or []:
@@ -247,41 +252,60 @@ def plan(idea, pals, total):
     if "💀" in g: r["impactante"] = True
     r["gancho"] = re.sub(r"[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F]", "", g).strip()
     r["tramos"] = tramos
+    # momentos 💀: al final de la palabra más cercana, dentro del clip y separados al menos 4 s
+    ms = []
+    for m in r.get("momentos") or []:
+        try: m = float(m)
+        except (TypeError, ValueError): continue
+        cerca = [w for w in pals if abs(w[2] - m) <= 1.5]
+        if cerca: m = min(cerca, key=lambda w: (not re.search(r"[.?!…,]$", w[0]), abs(w[2] - m)))[2] + 0.05
+        if any(a + 1 < m <= b for a, b in tramos) and all(abs(m - x) >= 4 for x in ms): ms.append(m)
+    r["momentos"] = ms[:3]
     return r
 
 
-def placa(gancho, dst, vertical, y_video, calavera=False):
-    """Texto de arriba (Poppins ExtraBold, blanco): en vídeo horizontal va sobre el negro; en vertical, en una franja negra."""
+def placa(gancho, dst, modo, y, calavera=False):
+    """Gancho (Poppins ExtraBold, blanco). modo 'negro': centrado en el negro de arriba (y = donde empieza el vídeo);
+    'caja': caja negra redondeada arriba; 'franja': banda negra de lado a lado centrada en y (la división de la pantalla partida)."""
     from PIL import Image, ImageDraw, ImageFont
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    tam = 64
+    tam = 64 if modo != "franja" else 56
     while True:
         f = ImageFont.truetype(F_XBOLD, tam); ls, l = [], ""
         for w in gancho.split():
             if d.textlength((l + " " + w).strip(), font=f) <= W - 140: l = (l + " " + w).strip()
             else: ls.append(l); l = w
         ls.append(l)
-        if len(ls) <= 3 or tam <= 44: break
+        if len(ls) <= 3 or tam <= 40: break
         tam -= 4
     alto = len(ls) * int(tam * 1.25)
-    y = (y_video - alto) // 2 if not vertical else 230
-    if vertical: d.rounded_rectangle((50, y - 28, W - 50, y + alto + 22), 26, fill=(0, 0, 0, 215))
+    if modo == "negro": y0 = (y - alto) // 2
+    elif modo == "caja": y0 = 230; d.rounded_rectangle((50, y0 - 28, W - 50, y0 + alto + 22), 26, fill=(0, 0, 0, 215))
+    else: y0 = y - alto // 2; d.rectangle((0, y0 - 30, W, y0 + alto + 24), fill=(0, 0, 0, 235))
     for i, l in enumerate(ls):
         x = (W - d.textlength(l, font=f) - (tam + 12 if calavera and i == len(ls) - 1 else 0)) / 2
-        d.text((x, y), l, font=f, fill="white")
-        if calavera and i == len(ls) - 1:  # 💀 al final del título (dibujo de Twemoji: la fuente no trae emojis)
+        d.text((x, y0), l, font=f, fill="white")
+        if calavera and i == len(ls) - 1:  # 💀 al final del título (imagen: la fuente no trae emojis)
             em = _calavera(tam)
-            if em: im.alpha_composite(em, (int(x + d.textlength(l, font=f) + 12), int(y + tam * 0.18)))
-        y += int(tam * 1.25)
+            if em: im.alpha_composite(em, (int(x + d.textlength(l, font=f) + 12), int(y0 + tam * 0.18)))
+        y0 += int(tam * 1.25)
     im.save(dst)
 
 
+_CALAVERA = []
+
+
 def _calavera(tam):
+    """💀 en PNG (Noto Emoji 512 px; si no, Twemoji 72 px)."""
     try:
         import io, urllib.request
         from PIL import Image
-        b = urllib.request.urlopen("https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f480.png", timeout=30).read()
-        return Image.open(io.BytesIO(b)).convert("RGBA").resize((tam, tam))
+        if not _CALAVERA:
+            for u in ("https://fonts.gstatic.com/s/e/notoemoji/latest/1f480/512.png",
+                      "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f480.png"):
+                try: _CALAVERA.append(Image.open(io.BytesIO(urllib.request.urlopen(u, timeout=30).read())).convert("RGBA")); break
+                except Exception: pass
+        return _CALAVERA[0].resize((tam, tam)) if _CALAVERA else None
     except Exception as e:
         print("  sin 💀:", e, flush=True); return None
 
@@ -309,8 +333,8 @@ def corregir(pals):
         print("  x revisión de ortografía:", e, flush=True); return pals
 
 
-def subtitulos(pals, dst, margen):
-    """Subtítulos limpios: Poppins Bold blanco, 3 palabras, la que suena en amarillo."""
+def subtitulos(pals, dst, margen, pausas=()):
+    """Subtítulos grandes: Poppins Bold blanco, máx. 3 palabras, la que suena en amarillo y cada grupo entra con 'pop'."""
     cab = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n"
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
            "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
@@ -328,49 +352,206 @@ def subtitulos(pals, dst, margen):
         fin_g = grupos[gi + 1][0][1] if gi + 1 < len(grupos) else g[-1][2] + 0.4
         for i, (w, a, b) in enumerate(g):
             fin = g[i + 1][1] if i + 1 < len(g) else min(fin_g, b + 0.6)
+            fin = min([fin] + [p0 for p0, _ in pausas if p0 > a])  # durante la pausa 💀 no hay subtítulos
+            pop = "{\\fscx72\\fscy72\\t(0,110,\\fscx100\\fscy100)}" if i == 0 else ""
             txt = " ".join(("{\\c&H00D7FF&}" + x[0] + "{\\c&HFFFFFF&}") if j == i else x[0] for j, x in enumerate(g))
-            ev.append(f"Dialogue: 0,{t(a)},{t(max(fin, a + 0.05))},S,,0,0,0,,{txt}")
+            ev.append(f"Dialogue: 0,{t(a)},{t(max(fin, a + 0.05))},S,,0,0,0,,{pop}{txt}")
     Path(dst).write_text(cab + "\n".join(ev) + "\n", encoding="utf-8")
 
 
+# ---------- nivel 2: pantalla partida, jump cuts, momentos 💀 ----------
+BROLL = os.environ.get("ESPARRAGA_BROLL", "1cQ1x2nGWnE2Snz8YzZcAiCe_hY9FWGtG")  # Drive LIFESTYLE: Carlos en coches, Dubái…
+BROLL_TOP = ["1icr6XXgVH34Qv2aasiF_G4E3mJ6GzfC4", "1TnshM7Y3LB5Hib0iVLon_YtLYybakqQz"]  # los "B-roll top" del equipo
+PAUSA = 1.2  # segundos del momento 💀 (imagen congelada en blanco y negro, zoom, sacudida, calavera y golpe de bajo)
+X264 = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2"]
+
+
+def brolls():
+    try: ids = [i for n, i, c in drive_lista(BROLL) if not c and re.search(r"\.(mov|mp4)$", n, re.I)]
+    except Exception: ids = []
+    return list(dict.fromkeys(ids + BROLL_TOP))
+
+
+def broll(d):
+    """Un vídeo de lifestyle de Carlos para la mitad de abajo; primero los que ya están en el almacén."""
+    import random
+    ya = en_almacen(); ids = brolls(); random.shuffle(ids)
+    ids.sort(key=lambda i: i + ".mp4" not in ya)
+    for i in ids[:5]:
+        try:
+            f = obtener(i, Path(d) / f"broll-{i}.mp4")
+            print(f"  B-roll: {i}", flush=True); return f
+        except Exception as e:
+            print(f"  (B-roll {i}: {str(e)[:60]})", flush=True)
+    return None
+
+
+def caras(img_o_video, n=5):
+    """Centros (x, y, alto) de la cara más grande en n cuadros (YuNet). [] si no hay OpenCV o no se ve ninguna."""
+    try:
+        import cv2
+    except ImportError:
+        return []
+    modelo = str(AQUI / "modelos" / "yunet.onnx"); out = []
+    cuadros = [cv2.imread(str(img_o_video))] if str(img_o_video).endswith(".png") else []
+    if not cuadros:
+        cap = cv2.VideoCapture(str(img_o_video)); total = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 1
+        for k in range(n):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (k + 0.5) / n)); ok, fr = cap.read()
+            if ok: cuadros.append(fr)
+    for fr in cuadros:
+        if fr is None: continue
+        det = cv2.FaceDetectorYN.create(modelo, "", (fr.shape[1], fr.shape[0]), 0.7)
+        _, cs = det.detect(fr)
+        if cs is not None and len(cs):
+            x, y, w, h = max(cs, key=lambda c: c[2] * c[3])[:4]
+            out.append((x + w / 2, y + h / 2, h))
+    return out
+
+
+def subtramos(a, b, pals, corte=0.45):
+    """Jump cuts: parte el tramo donde hay silencios de más de `corte` s (deja 0,15 s de aire a cada lado)."""
+    ws = [w for w in pals if w[1] >= a - 0.05 and w[2] <= b + 0.05]
+    if len(ws) < 2: return [(a, b)]
+    out, ini = [], a
+    for w1, w2 in zip(ws, ws[1:]):
+        if w2[1] - w1[2] > corte:
+            out.append((ini, w1[2] + 0.15)); ini = w2[1] - 0.12
+    out.append((ini, b))
+    return [(x, y) for x, y in out if y - x > 0.25]
+
+
+def tiene_audio(f):
+    return bool(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(f)],
+                               capture_output=True, text=True).stdout.strip())
+
+
+def pieza(video, a, b, dst, con_audio):
+    entrada = ["-ss", f"{a:.3f}", "-i", str(video), "-t", f"{b - a:.3f}"]
+    if con_audio:
+        subprocess.run(["ffmpeg", "-v", "error", "-y"] + entrada + X264 + [str(dst)], check=True)
+    else:
+        subprocess.run(["ffmpeg", "-v", "error", "-y"] + entrada + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v",
+                       "-map", "1:a", "-shortest"] + X264 + [str(dst)], check=True)
+
+
+def pausa(video, t, dst, d):
+    """El momento 💀: la imagen se congela en blanco y negro, zoom de golpe con sacudida y una calavera grande sobre la cara."""
+    from PIL import Image
+    png = Path(d) / (dst.stem + ".png")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, t - 0.06):.3f}", "-i", str(video), "-frames:v", "1", str(png)], check=True)
+    w, h = Image.open(png).size; w, h = w - w % 2, h - h % 2
+    z = 1.25; ox, oy = (w - w / z) / 2, (h - h / z) / 2
+    cs = caras(png)
+    cx, cy, ch = cs[0] if cs else (w / 2, h * 0.4, h * 0.25)
+    lado = int(max(ch * 1.7, min(w, h) * 0.32) * z) // 2 * 2
+    sx, sy = int((cx - ox) * z - lado / 2), int((cy - oy) * z - lado / 2)
+    cal = Path(d) / "calavera.png"
+    if not cal.exists():
+        im = _calavera(512)
+        if im: im.save(cal)
+    fc = (f"[0:v]scale={w}:{h},format=yuv420p,hue=s=0,eq=contrast=1.3:brightness=-0.03,"
+          f"crop={w / z:.0f}:{h / z:.0f}:x='{ox:.0f}+14*sin(t*63)':y='{oy:.0f}+14*cos(t*51)',scale={w}:{h},setsar=1[z]")
+    entradas = ["-loop", "1", "-t", str(PAUSA), "-i", str(png)]
+    if cal.exists():
+        entradas += ["-i", str(cal)]
+        fc += f";[1:v]scale={lado}:{lado}[c];[z][c]overlay={sx}:{sy}:enable='lt(t,{PAUSA - 0.1})'[v]"
+    else:
+        fc += ";[z]null[v]"
+    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex", fc,
+                    "-map", "[v]", "-map", f"{2 if cal.exists() else 1}:a", "-t", str(PAUSA)] + X264 + [str(dst)], check=True)
+
+
+def boom(dst):
+    """Golpe de bajo tipo 'vine boom' (sintetizado: no hace falta bajar efectos con derechos)."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.9*sin(2*PI*(42+110*exp(-10*t))*t)*exp(-2.4*t)':s=48000:d=1.4",
+                    "-f", "lavfi", "-i", "anoisesrc=d=0.06:c=pink:a=0.5:r=48000", "-filter_complex",
+                    "[1:a]afade=t=out:d=0.06[n];[0:a][n]amix=inputs=2:duration=longest:normalize=0,volume=2.2,alimiter=limit=0.95",
+                    "-ac", "2", str(dst)], check=True)
+
+
 def editar(video, plan_, pals, d, dst):
-    d = Path(d); piezas, subs, t0 = [], [], 0.0
-    for k, (a, b) in enumerate(plan_["tramos"]):
-        p = d / f"t{k}.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.2f}", "-i", str(video), "-t", f"{b - a:.2f}", "-r", "30",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-ar", "48000", "-ac", "2", str(p)], check=True)
-        piezas.append(p)
-        subs += [(w, x - a + t0, y - a + t0) for w, x, y in pals if x >= a and y <= b + 0.05]
-        t0 += duracion(p)
+    import random
+    d = Path(d); piezas, subs, t0, pausas = [], [], 0.0, []
+    con_audio = tiene_audio(video)
+    momentos = sorted(plan_.get("momentos") or [])
+    for a, b in plan_["tramos"]:
+        cortes = [(x, y) for x, y in subtramos(a, b, pals)]
+        for x, y in cortes:
+            # partir donde hay un momento 💀 para meter la pausa justo después de la frase
+            trozos, ini = [], x
+            for m in momentos:
+                if ini + 0.4 < m <= y + 0.05: trozos.append((ini, min(m, y), True)); ini = m
+            if y - ini > 0.25: trozos.append((ini, y, False))
+            for p0, p1, con_pausa in trozos:
+                p = d / f"p{len(piezas):03d}.mp4"; pieza(video, p0, p1, p, con_audio); piezas.append(p)
+                subs += [(w, s - p0 + t0, e - p0 + t0) for w, s, e in pals if s >= p0 - 0.02 and e <= p1 + 0.05]
+                t0 += duracion(p)
+                if con_pausa:
+                    q = d / f"p{len(piezas):03d}.mp4"; pausa(video, p1, q, d); piezas.append(q)
+                    pausas.append((t0, t0 + duracion(q))); t0 += duracion(q)
     (d / "lista.txt").write_text("".join(f"file '{p.name}'\n" for p in piezas))
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "lista.txt", "-c", "copy", "junto.mp4"], cwd=d, check=True)
     w, h = tamano(d / "junto.mp4")
     vertical = h > w
-    if vertical:  # móvil: a pantalla completa
-        fc = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[x]"; yv, margen = 0, 470
-    else:  # cámara horizontal: recorte 4:3 al centro (Carlos más grande), sobre negro
+    # VARIEDAD: cada clip sale con un formato distinto
+    estilo = plan_.get("estilo") or random.choices(["partida", "clasico", "completo"], [5, 2, 3])[0]
+    if vertical and estilo == "clasico": estilo = "completo"
+    extra = []  # entradas extra de vídeo (el B-roll)
+    if estilo == "partida":
+        br = broll(d)
+        if not br: estilo = "completo" if vertical else "clasico"
+    cs = caras(d / "junto.mp4") if estilo != "clasico" else []
+    cx = sorted(c[0] for c in cs)[len(cs) // 2] if cs else w / 2  # dónde está Carlos (para no cortarle la cara)
+    print(f"  formato: {estilo} · pausas 💀: {len(pausas)}", flush=True)
+    if estilo == "partida":  # arriba el clip, abajo lifestyle de Carlos, el POV en la franja del medio
+        ht = 1000
+        if vertical: arriba = f"[0:v]crop=iw:'min(ih,iw*{ht}/{W})':0:'(ih-oh)/4',scale={W}:{ht},setsar=1[top]"
+        else:
+            cw = min(w, round(h * W / ht)); x0 = int(min(max(cx - cw / 2, 0), w - cw))
+            arriba = f"[0:v]crop={cw}:{h}:{x0}:0,scale={W}:{ht},setsar=1[top]"
+        fc = (f"{arriba};[2:v]scale={W}:{H - ht}:force_original_aspect_ratio=increase,crop={W}:{H - ht},fps=30,setsar=1[bot];"
+              f"[top][bot]vstack=inputs=2:shortest=1[x]")
+        extra = ["-stream_loop", "-1", "-i", br.name]
+        placa(plan_["gancho"], d / "placa.png", "franja", ht, bool(plan_.get("impactante"))); margen = H - ht + 210
+    elif estilo == "completo":  # pantalla completa, recortada siguiendo a Carlos
+        if vertical: fc = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[x]"
+        else:
+            cw = min(w, round(h * W / H)); x0 = int(min(max(cx - cw / 2, 0), w - cw))
+            fc = f"[0:v]crop={cw}:{h}:{x0}:0,scale={W}:{H},setsar=1[x]"
+        placa(plan_["gancho"], d / "placa.png", "caja", 0, bool(plan_.get("impactante"))); margen = 470
+    else:  # clásico: recorte 4:3 al centro sobre negro
         hv = round(W * 3 / 4); yv = (H - hv) // 2 - 60
         fc = (f"[0:v]crop='min(iw,ih*4/3)':ih,scale={W}:{hv},setsar=1[m];color=black:s={W}x{H}:r=30[bg];"
               f"[bg][m]overlay=0:{yv}:shortest=1[x]"); margen = H - (yv + hv) - 190
-    placa(plan_["gancho"], d / "placa.png", vertical, yv, bool(plan_.get("impactante")))
-    subtitulos(corregir(subs), d / "subs.ass", margen)
+        placa(plan_["gancho"], d / "placa.png", "negro", yv, bool(plan_.get("impactante")))
+    subtitulos(corregir(subs), d / "subs.ass", margen, pausas)
     fc += f";[x][1:v]overlay=0:0,subtitles=subs.ass:fontsdir={FUENTES.as_posix()},format=yuv420p[v]"
-    # música de la campaña bajita debajo de la voz (si no hay voz, más alta), con entrada y salida suaves
-    tiene_voz = bool(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
-                                     "junto.mp4"], capture_output=True, text=True, cwd=d).stdout.strip())
-    mus = cancion(plan_.get("musica") or "casual", d)
-    entradas = ["-i", "junto.mp4", "-i", "placa.png"] + (["-stream_loop", "-1", "-i", mus.name] if mus else [])
+    # audio: voz + música (bajita; en cada pausa 💀 sube de golpe) + golpe de bajo al empezar cada pausa
+    entradas = ["-i", "junto.mp4", "-i", "placa.png"] + extra
+    k = 2 + (1 if extra else 0)
+    animo = plan_.get("musica") or "casual"
+    if pausas and animo not in ("top", "funk"): animo = random.choice(["top", "funk"])
+    mus = cancion(animo, d)
+    mezcla, n = ["[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voz]"], ["[voz]"]
     if mus:
-        m = (f"[2:a]volume={0.11 if tiene_voz else 0.6},afade=t=in:d=0.8,afade=t=out:st={max(0, t0 - 1.5):.2f}:d=1.5,"
-             f"atrim=0:{t0:.2f},aformat=sample_rates=48000:channel_layouts=stereo[mus]")
-        fc += (f";{m};[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voz];[voz][mus]amix=inputs=2:duration=first:normalize=0,"
-               f"loudnorm=I=-14:TP=-1.5[a]" if tiene_voz else f";{m};[mus]loudnorm=I=-14:TP=-1.5[a]")
-        audio = ["-map", "[a]"]
-    else:
-        audio = ["-map", "0:a?", "-af", "loudnorm=I=-14:TP=-1.5"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-filter_complex", fc, "-map", "[v]"] + audio +
-                   ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-t", f"{t0:.2f}",
-                    "-movflags", "+faststart", str(dst)], cwd=d, check=True)
+        sube = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in pausas) or "0"
+        base = 0.11 if con_audio else 0.6
+        mezcla.append(f"[{k}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume='{base}+{0.9 - base:.2f}*({sube})':eval=frame,"
+                      f"afade=t=in:d=0.8,afade=t=out:st={max(0, t0 - 1.5):.2f}:d=1.5,atrim=0:{t0:.2f}[mus]")
+        entradas += ["-stream_loop", "-1", "-i", mus.name]; n.append("[mus]"); k += 1
+    if pausas:
+        boom(d / "boom.wav"); entradas += ["-i", "boom.wav"]
+        mezcla.append(f"[{k}:a]asplit={len(pausas)}" + "".join(f"[b{i}]" for i in range(len(pausas))))
+        for i, (a, _) in enumerate(pausas):
+            ms = int(a * 1000); mezcla.append(f"[b{i}]adelay={ms}|{ms}[d{i}]"); n.append(f"[d{i}]")
+    mezcla.append(f"{''.join(n)}amix=inputs={len(n)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]")
+    fc += ";" + ";".join(mezcla)
+    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+                   "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-t", f"{t0:.2f}",
+                   "-movflags", "+faststart", str(dst)], cwd=d, check=True)
+    plan_["estilo"] = estilo
     return dst
 
 
@@ -413,7 +594,7 @@ def main():
                 pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
                 bajados[idea["archivo"] + ":pals"] = pals
                 r = plan(idea["idea"], pals, duracion(v))
-                print(f"  tramos {r['tramos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
+                print(f"  tramos {r['tramos']} · momentos 💀 {r['momentos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
                 t = Path(d) / idea["id"]; t.mkdir()
                 f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
                 entregar(f, idea, r); listos += 1
