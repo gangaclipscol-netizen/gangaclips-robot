@@ -170,6 +170,19 @@ def palabras(video, d, trozo=600):
     return out
 
 
+def transcripcion(archivo, video, d):
+    """Palabras con tiempos del vídeo, desde el almacén si ya se transcribió antes (más rápido y sin gastar Groq)."""
+    j = Path(d) / f"{archivo}.pals.json"
+    if ALMACEN and _gh("release", "download", "esparraga", "-R", ALMACEN, "-p", j.name, "-D", str(d), "--clobber").returncode == 0:
+        print("  transcripción: del almacén", flush=True)
+        return [tuple(x) for x in json.loads(j.read_text(encoding="utf-8"))]
+    pals = palabras(video, d)
+    if ALMACEN and pals:
+        j.write_text(json.dumps(pals, ensure_ascii=False), encoding="utf-8")
+        _gh("release", "upload", "esparraga", str(j), "-R", ALMACEN, "--clobber")
+    return pals
+
+
 def texto_con_tiempos(pals):
     """Transcripción en líneas '[m:ss] texto' (cada ~10 palabras o en cada pausa) para que la IA elija los cortes."""
     lineas, g = [], []
@@ -301,13 +314,14 @@ def subtitulos(pals, dst, margen):
     cab = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n"
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
            "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-           f"Style: S,Poppins,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,{margen},1\n\n"
+           f"Style: S,Poppins,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,7,3,2,50,50,{margen},1\n\n"
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     t = lambda s: f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{s % 60:05.2f}"
     grupos, g = [], []
     for p in pals:
         g.append(p)
-        if len(g) == 3 or re.search(r"[.,!?;:]$", p[0]): grupos.append(g); g = []
+        # máx. 3 palabras y ~16 letras por pantalla: con letra grande cabe en UNA línea
+        if len(g) == 3 or len(" ".join(x[0] for x in g)) >= 14 or re.search(r"[.,!?;:]$", p[0]): grupos.append(g); g = []
     if g: grupos.append(g)
     ev = []
     for gi, g in enumerate(grupos):
@@ -394,7 +408,7 @@ def main():
                 v = bajados.get(idea["archivo"])
                 if not v:
                     v = bajados[idea["archivo"]] = obtener(idea["archivo"], Path(d) / f"v-{idea['archivo']}.mp4")
-                pals = bajados.get(idea["archivo"] + ":pals") or palabras(v, d)
+                pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
                 bajados[idea["archivo"] + ":pals"] = pals
                 r = plan(idea["idea"], pals, duracion(v))
                 print(f"  tramos {r['tramos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
