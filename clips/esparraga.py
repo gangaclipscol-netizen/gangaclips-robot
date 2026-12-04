@@ -37,6 +37,41 @@ def bajar_drive(archivo, dst):
     return dst
 
 
+MUSICA = os.environ.get("ESPARRAGA_MUSICA", "1DL389BIrse_qBL_CAJiMIbh5Lb6QQm2V")  # Drive "MÚSICA VIRAL" de la campaña
+ANIMOS = {"casual": "CASUAL", "top": "MÚSICA QUE EXPLOTA TOP", "suspense": "SUSPENSE/INMERSIÓN", "emocional": "TRISTE/EMOCIONAL",
+          "epica": "ÉPICA"}  # "FUNK (MUY QUEMADA)" no se usa
+
+
+def drive_lista(carpeta):
+    """[(nombre, id, es_carpeta)] de una carpeta pública de Drive."""
+    import html, urllib.request
+    t = urllib.request.urlopen(f"https://drive.google.com/embeddedfolderview?id={carpeta}", timeout=60).read().decode()
+    out = []
+    for u, n in re.findall(r'<a href="([^"]+)"[^>]*>.*?flip-entry-title">(.*?)</div>', t, re.S):
+        m = re.search(r"/(folders|d)/([\w-]+)", u)
+        if m: out.append((html.unescape(n).strip(), m.group(2), m.group(1) == "folders"))
+    return out
+
+
+def cancion(animo, d):
+    """Baja una canción al azar de la carpeta de ese ánimo (solo instrumentales: sin 'lyrics' ni 'sub.')."""
+    import random
+    try:
+        sub = next(i for n, i, c in drive_lista(MUSICA) if c and n.upper() == ANIMOS.get(animo, "CASUAL").upper())
+        temas = [(n, i) for n, i, c in drive_lista(sub) if not c and re.search(r"\.(mp3|m4a|mp4|wav)$", n, re.I)
+                 and not re.search(r"lyric|letra|sub\.", n, re.I)]
+        random.shuffle(temas)
+        for n, i in temas[:10]:  # las más usadas a veces tienen el cupo de descargas de Drive agotado: probar otra
+            try:
+                f = bajar_drive(i, Path(d) / ("musica" + Path(n).suffix.lower()))
+                print(f"  música ({animo}): {n}", flush=True); return f
+            except Exception as e:
+                print(f"  ({n}: {e})", flush=True)
+        raise RuntimeError("ninguna canción se pudo bajar")
+    except Exception as e:
+        print("  sin música:", e, flush=True); return None
+
+
 def duracion(f):
     return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
                                 capture_output=True, text=True).stdout.strip() or 0)
@@ -103,10 +138,11 @@ def plan(idea, pals, total):
          "una ciudad española si encaja. Sin hashtags.\n"
          "- 'ciudad': una ciudad de España para el hashtag (Madrid, Barcelona, Valencia, Sevilla, Málaga).\n"
          "- 'puntaje': 1-10, qué tan viral queda.\n"
+         "- 'musica': el ánimo de la música de fondo: casual, top (la que explota), suspense, emocional o epica.\n"
          "- 'impactante': true si el gancho es fuerte/impactante (dinero loco, algo que deja con la boca abierta, "
          "una frase brutal); entonces se le pone 💀 al final. false si es normal.\n"
          'Responde SOLO un JSON: {"tramos": [[inicio_s, fin_s], ...], "gancho": "...", "descripcion": "...", '
-         '"ciudad": "...", "puntaje": n, "impactante": true|false}')
+         '"ciudad": "...", "puntaje": n, "musica": "...", "impactante": true|false}')
     r = json.loads(re.search(r"\{.*\}", C.ia(p), re.S).group(0))
     tramos = []
     for a, b in r.get("tramos") or []:
@@ -229,8 +265,21 @@ def editar(video, plan_, pals, d, dst):
     placa(plan_["gancho"], d / "placa.png", vertical, yv, bool(plan_.get("impactante")))
     subtitulos(corregir(subs), d / "subs.ass", margen)
     fc += f";[x][1:v]overlay=0:0,subtitles=subs.ass:fontsdir={FUENTES.as_posix()},format=yuv420p[v]"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "junto.mp4", "-i", "placa.png", "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-af", "loudnorm=I=-14:TP=-1.5",
+    # música de la campaña bajita debajo de la voz (si no hay voz, más alta), con entrada y salida suaves
+    tiene_voz = bool(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
+                                     "junto.mp4"], capture_output=True, text=True, cwd=d).stdout.strip())
+    mus = cancion(plan_.get("musica") or "casual", d)
+    entradas = ["-i", "junto.mp4", "-i", "placa.png"] + (["-stream_loop", "-1", "-i", mus.name] if mus else [])
+    if mus:
+        m = (f"[2:a]volume={0.11 if tiene_voz else 0.6},afade=t=in:d=0.8,afade=t=out:st={max(0, t0 - 1.5):.2f}:d=1.5,"
+             f"atrim=0:{t0:.2f},aformat=sample_rates=48000:channel_layouts=stereo[mus]")
+        fc += (f";{m};[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voz];[voz][mus]amix=inputs=2:duration=first:normalize=0,"
+               f"loudnorm=I=-14:TP=-1.5[a]" if tiene_voz else f";{m};[mus]loudnorm=I=-14:TP=-1.5[a]")
+        audio = ["-map", "[a]"]
+    else:
+        audio = ["-map", "0:a?", "-af", "loudnorm=I=-14:TP=-1.5"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-filter_complex", fc, "-map", "[v]"] + audio +
+                   ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-t", f"{t0:.2f}",
                     "-movflags", "+faststart", str(dst)], cwd=d, check=True)
     return dst
 
