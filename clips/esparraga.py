@@ -37,6 +37,67 @@ def bajar_drive(archivo, dst):
     return dst
 
 
+ALMACEN = os.environ.get("ESPARRAGA_REPO")  # repo privado: su release "esparraga" guarda una copia de todo lo del Drive
+
+
+def _gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True)
+
+
+def en_almacen():
+    """Nombres de los archivos que ya están guardados."""
+    if not ALMACEN: return set()
+    r = _gh("release", "view", "esparraga", "-R", ALMACEN, "--json", "assets", "-q", ".assets[].name")
+    return set(r.stdout.split())
+
+
+def obtener(archivo, dst, video=True):
+    """El archivo de Drive, desde NUESTRA copia si ya está (sin límite de descargas). Si no, lo baja de Drive una vez,
+    lo guarda (los vídeos en 1080p, que pesan ~10 veces menos que el bruto de cámara) y lo devuelve."""
+    dst = Path(dst); nombre = archivo + dst.suffix
+    if ALMACEN and _gh("release", "download", "esparraga", "-R", ALMACEN, "-p", nombre, "-D", str(dst.parent), "--clobber").returncode == 0:
+        (dst.parent / nombre).rename(dst) if (dst.parent / nombre) != dst else None
+        return dst
+    crudo = dst.with_name("crudo-" + dst.name)
+    bajar_drive(archivo, crudo)
+    if video:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(crudo), "-vf", "scale='if(gt(ih,iw),min(iw,1080),-2)':'if(gt(ih,iw),-2,min(ih,1080))'",
+                        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                        "-movflags", "+faststart", str(dst)], check=True)
+        crudo.unlink()
+    else:
+        crudo.rename(dst)
+    if ALMACEN:
+        copia = dst.with_name(nombre)
+        if copia != dst: import shutil; shutil.copy(dst, copia)
+        r = _gh("release", "upload", "esparraga", str(copia), "-R", ALMACEN, "--clobber")
+        print("  guardado en el almacén" if r.returncode == 0 else f"  x no se pudo guardar: {r.stderr[:120]}", flush=True)
+        if copia != dst: copia.unlink()
+    return dst
+
+
+def espejo(ideas):
+    """Copia al almacén TODO lo que usa el robot (vídeos de las ideas y la música). Lo que Drive no deje bajar hoy
+    (cupo agotado) se reintenta en la próxima pasada."""
+    ya = en_almacen(); nuevos = fallos = 0
+    pendientes = [(i["archivo"], ".mp4", True) for i in {x["archivo"]: x for x in ideas}.values() if i["archivo"] + ".mp4" not in ya]
+    for animo in ANIMOS:
+        try:
+            sub = next(i for n, i, c in drive_lista(MUSICA) if c and n.upper() == ANIMOS[animo].upper())
+            pendientes += [(i, Path(n).suffix.lower(), False) for n, i, c in drive_lista(sub)
+                           if not c and re.search(r"\.(mp3|m4a|mp4|wav)$", n, re.I) and i + Path(n).suffix.lower() not in ya]
+        except Exception as e:
+            print("  x carpeta de música", animo, e, flush=True)
+    print(f"espejo: {len(ya)} ya guardados, {len(pendientes)} por guardar", flush=True)
+    with tempfile.TemporaryDirectory() as d:
+        for archivo, ext, video in pendientes:
+            try:
+                f = obtener(archivo, Path(d) / f"x{ext}", video); f.unlink(); nuevos += 1
+            except Exception as e:
+                fallos += 1; print("  x", archivo, str(e)[:100], flush=True)
+    print(f"espejo: {nuevos} nuevos, {fallos} para reintentar", flush=True)
+
+
 MUSICA = os.environ.get("ESPARRAGA_MUSICA", "1DL389BIrse_qBL_CAJiMIbh5Lb6QQm2V")  # Drive "MÚSICA VIRAL" de la campaña
 ANIMOS = {"casual": "CASUAL", "top": "MÚSICA QUE EXPLOTA TOP", "suspense": "SUSPENSE/INMERSIÓN", "emocional": "TRISTE/EMOCIONAL",
           "epica": "ÉPICA"}  # "FUNK (MUY QUEMADA)" no se usa
@@ -63,7 +124,7 @@ def cancion(animo, d):
         random.shuffle(temas)
         for n, i in temas[:10]:  # las más usadas a veces tienen el cupo de descargas de Drive agotado: probar otra
             try:
-                f = bajar_drive(i, Path(d) / ("musica" + Path(n).suffix.lower()))
+                f = obtener(i, Path(d) / ("musica" + Path(n).suffix.lower()), video=False)
                 print(f"  música ({animo}): {n}", flush=True); return f
             except Exception as e:
                 print(f"  ({n}: {e})", flush=True)
@@ -157,6 +218,21 @@ def plan(idea, pals, total):
             b = min(total, pals[k][2] + 0.5)
         if b - a >= 1: tramos.append((a, b))
     if not tramos: raise RuntimeError("la IA no dio tramos")
+    while pals and sum(b - a for a, b in tramos) < 15:
+        a, b = tramos[-1]
+        sig = [w for w in pals if w[1] > b]
+        if not sig:
+            ant = [w for w in pals if w[2] < tramos[0][0]]
+            if not ant: break
+            tramos[0] = (max(0.0, ant[-1][1] - 0.15), tramos[0][1]); continue
+        k = pals.index(sig[0])  # la frase siguiente completa
+        while k + 1 < len(pals) and not re.search(r"[.?!…]$", pals[k][0]) and pals[k + 1][1] - pals[k][2] < 1.0: k += 1
+        tramos[-1] = (a, min(total, pals[k][2] + 0.5))
+    print(f"  duración: {sum(b - a for a, b in tramos):.1f} s", flush=True)
+    # el 💀 lo pone la placa (la fuente no trae emojis): si la IA lo escribió en el texto, se quita y se marca
+    g = r.get("gancho") or ""
+    if "💀" in g: r["impactante"] = True
+    r["gancho"] = re.sub(r"[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F]", "", g).strip()
     r["tramos"] = tramos
     return r
 
@@ -301,8 +377,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ideas", required=True); ap.add_argument("--estado", required=True)
     ap.add_argument("--n", type=int, default=1); ap.add_argument("--id")
+    ap.add_argument("--espejo", action="store_true", help="solo copiar al almacén lo del Drive")
     a = ap.parse_args()
     ideas = json.loads(Path(a.ideas).read_text(encoding="utf-8"))
+    if a.espejo: return espejo(ideas)
     est = Path(a.estado); hechas = json.loads(est.read_text(encoding="utf-8")) if est.exists() else []
     cola = [i for i in ideas if i["id"] == a.id] if a.id else [i for i in ideas if i["id"] not in hechas]
     if not cola:
@@ -315,7 +393,7 @@ def main():
             try:
                 v = bajados.get(idea["archivo"])
                 if not v:
-                    v = bajados[idea["archivo"]] = bajar_drive(idea["archivo"], Path(d) / f"{idea['archivo']}.mp4")
+                    v = bajados[idea["archivo"]] = obtener(idea["archivo"], Path(d) / f"v-{idea['archivo']}.mp4")
                 pals = bajados.get(idea["archivo"] + ":pals") or palabras(v, d)
                 bajados[idea["archivo"] + ":pals"] = pals
                 r = plan(idea["idea"], pals, duracion(v))
