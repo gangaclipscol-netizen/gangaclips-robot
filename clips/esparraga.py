@@ -580,36 +580,57 @@ def main():
     if a.espejo: return espejo(ideas)
     est = Path(a.estado); hechas = json.loads(est.read_text(encoding="utf-8")) if est.exists() else []
     cola = [i for i in ideas if i["id"] == a.id] if a.id else [i for i in ideas if i["id"] not in hechas]
-    if not cola:
-        C.TG.texto("🥦 Carlos Esparraga: ya se usaron TODAS las ideas. Pásame las nuevas que comparta el equipo.", bot=C.BOT); return
     listos, bajados, sin_drive = 0, {}, []
+
+    def hacer(idea, d):
+        """Una idea → clip entregado. Anota en `hechas` los tramos usados de cada vídeo (para no repetirlos)."""
+        v = bajados.get(idea["archivo"])
+        if not v:
+            v = bajados[idea["archivo"]] = obtener(idea["archivo"], Path(d) / f"v-{idea['archivo']}.mp4")
+        pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
+        bajados[idea["archivo"] + ":pals"] = pals
+        r = plan(idea["idea"], pals, duracion(v))
+        print(f"  tramos {r['tramos']} · momentos 💀 {r['momentos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
+        t = Path(d) / idea["id"]; t.mkdir()
+        f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
+        entregar(f, idea, r)
+        hechas.extend(f"uso:{idea['archivo']}:{x:.0f}-{y:.0f}" for x, y in r["tramos"])
+        print("  ✓ entregado", flush=True)
+
     with tempfile.TemporaryDirectory() as d:
         for idea in cola:
             if listos >= a.n: break
             print(f"idea {idea['id']}: {idea['idea'][:80]}", flush=True)
             try:
-                v = bajados.get(idea["archivo"])
-                if not v:
-                    v = bajados[idea["archivo"]] = obtener(idea["archivo"], Path(d) / f"v-{idea['archivo']}.mp4")
-                pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
-                bajados[idea["archivo"] + ":pals"] = pals
-                r = plan(idea["idea"], pals, duracion(v))
-                print(f"  tramos {r['tramos']} · momentos 💀 {r['momentos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
-                t = Path(d) / idea["id"]; t.mkdir()
-                f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
-                entregar(f, idea, r); listos += 1
-                print("  ✓ entregado", flush=True)
+                hacer(idea, d); listos += 1
             except Exception as e:
                 print("  x", idea["id"], e, flush=True)
                 if "Drive no dejó" in str(e):  # cupo de descargas de Drive agotado: se reintenta otro día
                     sin_drive.append(idea["id"]); continue
                 C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
             if idea["id"] not in hechas: hechas.append(idea["id"])
+        # NUNCA quedarse sin clip: si no hay ideas nuevas (o Drive no deja bajarlas), la IA busca OTRO momento viral en
+        # los vídeos que ya están en el almacén, sin repetir tramos ya usados (la campaña no paga el mismo clip dos veces)
+        import random
+        ya = en_almacen()
+        guardados = list(dict.fromkeys(i["archivo"] for i in ideas if i["archivo"] + ".mp4" in ya)); random.shuffle(guardados)
+        for k, arch in enumerate(guardados[:4]):
+            if listos >= a.n or a.id: break
+            usados = [h.split(":")[2] for h in hechas if h.startswith(f"uso:{arch}:")]
+            libre = {"id": f"libre-{arch[:6]}-{len(usados)}", "archivo": arch,
+                     "idea": ("Elige TÚ el momento MÁS VIRAL de este vídeo para un reel de Carlos (anécdota, frase brutal, cifra loca, "
+                              "momento de lifestyle o consejo de emprendimiento con remate). "
+                              + (f"PROHIBIDO repetir estos tramos ya usados (segundos): {', '.join(usados)}; escoge otra parte distinta." if usados else ""))}
+            print(f"idea libre {libre['id']} (tramos ya usados: {usados})", flush=True)
+            try:
+                hacer(libre, d); listos += 1
+            except Exception as e:
+                print("  x", libre["id"], e, flush=True)
     est.write_text(json.dumps(hechas, indent=1, ensure_ascii=False), encoding="utf-8")
-    if listos < a.n and sin_drive:  # nunca quedarse callado: avisar por qué no llegó el clip
-        C.TG.texto(f"🥦 Carlos Esparraga: hoy no pude hacer {a.n - listos} clip(s). Google Drive tiene agotado el límite de "
-                   f"descargas de esos vídeos ({', '.join(sin_drive[:5])}) porque los bajan muchos clippers. Quedan en la "
-                   "cola y el bot los reintenta solo cada madrugada.", bot=C.BOT)
+    if listos < a.n:  # nunca quedarse callado: avisar por qué no llegó el clip
+        C.TG.texto(f"🥦 Carlos Esparraga: esta vez no pude hacer {a.n - listos} clip(s). "
+                   + (f"Google Drive tiene agotado el límite de descargas de esos vídeos ({', '.join(sin_drive[:5])}); "
+                      "el bot los reintenta solo cada madrugada." if sin_drive else "Pásame ideas o vídeos nuevos de la campaña."), bot=C.BOT)
 
 
 if __name__ == "__main__":
