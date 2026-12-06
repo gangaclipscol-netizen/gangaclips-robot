@@ -216,7 +216,7 @@ def plan(idea, pals, total):
          "- 'musica': el ánimo de la música de fondo: casual, top (la que explota), suspense, emocional o epica.\n"
          "- 'momentos': 0 a 3 segundos (del vídeo original, según la transcripción) justo DESPUÉS de una frase brutal o "
          "un remate (cifra loca, respuesta que deja callado al otro, revelación) donde queda perfecta una pausa "
-         "dramática de 1 s con 💀 y golpe de bajo, como en los edits virales de Carlos. Solo si de verdad impacta; "
+         "dramática de 1 s (blanco y negro, zoom y golpe de bajo), como en los edits virales de Carlos. Solo si de verdad impacta; "
          "[] si el clip no lo pide. Nunca a mitad de frase.\n"
          "- 'impactante': true si el gancho es fuerte/impactante (dinero loco, algo que deja con la boca abierta, "
          "una frase brutal); entonces se le pone 💀 al final. false si es normal.\n"
@@ -362,7 +362,7 @@ def subtitulos(pals, dst, margen, pausas=()):
 # ---------- nivel 2: pantalla partida, jump cuts, momentos 💀 ----------
 BROLL = os.environ.get("ESPARRAGA_BROLL", "1cQ1x2nGWnE2Snz8YzZcAiCe_hY9FWGtG")  # Drive LIFESTYLE: Carlos en coches, Dubái…
 BROLL_TOP = ["1icr6XXgVH34Qv2aasiF_G4E3mJ6GzfC4", "1TnshM7Y3LB5Hib0iVLon_YtLYybakqQz"]  # los "B-roll top" del equipo
-PAUSA = 1.2  # segundos del momento 💀 (imagen congelada en blanco y negro, zoom, sacudida, calavera y golpe de bajo)
+PAUSA = 1.2  # segundos del momento 💀 (imagen congelada en blanco y negro, zoom, sacudida y golpe de bajo)
 X264 = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ar", "48000", "-ac", "2"]
 
