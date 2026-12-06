@@ -61,8 +61,10 @@ def obtener(archivo, dst, video=True):
     crudo = dst.with_name("crudo-" + dst.name)
     bajar_drive(archivo, crudo)
     if video:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(crudo), "-vf", "scale='if(gt(ih,iw),min(iw,1080),-2)':'if(gt(ih,iw),-2,min(ih,1080))'",
-                        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        largo = duracion(crudo) > 1500
+        alto, crf = (720, "26") if largo else (1080, "20")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(crudo), "-vf", f"scale='if(gt(ih,iw),min(iw,{alto}),-2)':'if(gt(ih,iw),-2,min(ih,{alto}))'",
+                        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                         "-movflags", "+faststart", str(dst)], check=True)
         crudo.unlink()
     else:
@@ -580,10 +582,20 @@ def main():
     ap.add_argument("--ideas", required=True); ap.add_argument("--estado", required=True)
     ap.add_argument("--n", type=int, default=1); ap.add_argument("--id")
     ap.add_argument("--espejo", action="store_true", help="solo copiar al almacén lo del Drive")
+    ap.add_argument("--minimo", type=int, help="rescate: completar hasta este número de clips HOY (0 si ya llegaron)")
     a = ap.parse_args()
     ideas = json.loads(Path(a.ideas).read_text(encoding="utf-8"))
-    if a.espejo: return espejo(ideas)
+    # fuentes fijas (vídeos largos de Carlos hablando): material para cuando no hay ideas nuevas o Drive las bloquea
+    ff = Path(a.ideas).with_name("fuentes.json")
+    fuentes = json.loads(ff.read_text(encoding="utf-8")) if ff.exists() else []
+    if a.espejo: return espejo(ideas + fuentes)
     est = Path(a.estado); hechas = json.loads(est.read_text(encoding="utf-8")) if est.exists() else []
+    import datetime
+    hoy = (datetime.datetime.utcnow() - datetime.timedelta(hours=5)).date().isoformat()  # día de Colombia
+    if a.minimo is not None:
+        a.n = max(0, a.minimo - sum(1 for h in hechas if h == f"dia:{hoy}"))
+        print(f"rescate: hoy van {a.minimo - a.n} clips; faltan {a.n}", flush=True)
+        if not a.n: return
     cola = [i for i in ideas if i["id"] == a.id] if a.id else [i for i in ideas if i["id"] not in hechas]
     listos, bajados, sin_drive = 0, {}, []
 
@@ -608,6 +620,7 @@ def main():
         f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
         entregar(f, idea, r)
         hechas.extend(f"uso:{idea['archivo']}:{x:.0f}-{y:.0f}" for x, y in r["tramos"])
+        hechas.append(f"dia:{hoy}")
         print("  ✓ entregado", flush=True)
 
     with tempfile.TemporaryDirectory() as d:
@@ -626,8 +639,8 @@ def main():
         # los vídeos que ya están en el almacén, sin repetir tramos ya usados (la campaña no paga el mismo clip dos veces)
         import random
         ya = en_almacen()
-        guardados = list(dict.fromkeys(i["archivo"] for i in ideas if i["archivo"] + ".mp4" in ya)); random.shuffle(guardados)
-        for k, arch in enumerate(guardados[:4]):
+        guardados = list(dict.fromkeys(i["archivo"] for i in ideas + fuentes if i["archivo"] + ".mp4" in ya)); random.shuffle(guardados)
+        for k, arch in enumerate(guardados[:6]):
             if listos >= a.n or a.id: break
             usados = [h.split(":")[2] for h in hechas if h.startswith(f"uso:{arch}:")]
             libre = {"id": f"libre-{arch[:6]}-{len(usados)}", "archivo": arch,
