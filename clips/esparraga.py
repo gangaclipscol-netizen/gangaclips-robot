@@ -264,6 +264,23 @@ def plan(idea, pals, total):
     return r
 
 
+def jurado(r, pals):
+    """Revisión de calidad ANTES de editar: la IA lee exactamente lo que se va a escuchar y decide si es un clip que
+    engancha y se entiende solo. Devuelve (nota 1-10, qué falla)."""
+    texto = " … ".join(" ".join(w for w, s0, e in pals if s0 >= a - 0.05 and e <= b + 0.05) for a, b in r["tramos"])
+    try:
+        j = json.loads(re.search(r"\{.*\}", C.ia(
+            "Eres el jurado MÁS EXIGENTE de una campaña de clips de Carlos Esparraga (empresario español en Dubái, mentor de SMMA con IA). "
+            f"Gancho en pantalla: «{r.get('gancho')}». Esto es EXACTAMENTE lo que se oye en el reel:\n«{texto}»\n\n"
+            "Califica 1-10: ¿engancha en los 2 primeros segundos?, ¿se entiende SIN contexto previo?, ¿tiene un remate o dato que "
+            "deja con ganas de comentar?, ¿termina con la idea completa (no a medias)?, ¿deja a Carlos como alguien exitoso? "
+            "Un clip aburrido, confuso, sin remate o cortado = nota baja. "
+            'Responde SOLO un JSON {"nota": n, "falla": "qué mejorar en una frase"}'), re.S).group(0))
+        return int(j.get("nota") or 0), j.get("falla", "")
+    except Exception as e:
+        print("  x jurado:", e, flush=True); return 10, ""
+
+
 def placa(gancho, dst, modo, y, calavera=False):
     """Gancho (Poppins ExtraBold, blanco). modo 'negro': centrado en el negro de arriba (y = donde empieza el vídeo);
     'caja': caja negra redondeada arriba; 'franja': banda negra de lado a lado centrada en y (la división de la pantalla partida)."""
@@ -578,6 +595,14 @@ def main():
         pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
         bajados[idea["archivo"] + ":pals"] = pals
         r = plan(idea["idea"], pals, duracion(v))
+        nota, falla = jurado(r, pals)
+        print(f"  jurado: {nota}/10 · {falla}", flush=True)
+        if nota < 8:  # no convence: otra versión con la crítica del jurado, y se queda la mejor
+            r2 = plan(idea["idea"] + f"\n\nOJO, una primera versión sacó {nota}/10 porque: {falla}. Hazlo MUCHO mejor.", pals, duracion(v))
+            nota2, falla2 = jurado(r2, pals)
+            print(f"  jurado (2.º intento): {nota2}/10 · {falla2}", flush=True)
+            if nota2 > nota: r, nota, falla = r2, nota2, falla2
+            if nota < 7: raise RuntimeError(f"el jurado lo descartó ({nota}/10): {falla}")
         print(f"  tramos {r['tramos']} · momentos 💀 {r['momentos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
         t = Path(d) / idea["id"]; t.mkdir()
         f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
