@@ -437,30 +437,18 @@ def pieza(video, a, b, dst, con_audio):
 
 
 def pausa(video, t, dst, d):
-    """El momento 💀: la imagen se congela en blanco y negro, zoom de golpe con sacudida y una calavera grande sobre la cara."""
+    """La pausa dramática: la imagen se congela en blanco y negro, con zoom de golpe y sacudida (sin calavera encima)."""
     from PIL import Image
     png = Path(d) / (dst.stem + ".png")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, t - 0.06):.3f}", "-i", str(video), "-frames:v", "1", str(png)], check=True)
     w, h = Image.open(png).size; w, h = w - w % 2, h - h % 2
     z = 1.25; ox, oy = (w - w / z) / 2, (h - h / z) / 2
-    cs = caras(png)
-    cx, cy, ch = cs[0] if cs else (w / 2, h * 0.4, h * 0.25)
-    lado = int(max(ch * 1.7, min(w, h) * 0.32) * z) // 2 * 2
-    sx, sy = int((cx - ox) * z - lado / 2), int((cy - oy) * z - lado / 2)
-    cal = Path(d) / "calavera.png"
-    if not cal.exists():
-        im = _calavera(512)
-        if im: im.save(cal)
+    # sin calavera encima: a Nicolás no le gustó (se veía cortada, como un error)
     fc = (f"[0:v]scale={w}:{h},format=yuv420p,hue=s=0,eq=contrast=1.3:brightness=-0.03,"
-          f"crop={w / z:.0f}:{h / z:.0f}:x='{ox:.0f}+14*sin(t*63)':y='{oy:.0f}+14*cos(t*51)',scale={w}:{h},setsar=1[z]")
-    entradas = ["-loop", "1", "-t", str(PAUSA), "-i", str(png)]
-    if cal.exists():
-        entradas += ["-i", str(cal)]
-        fc += f";[1:v]scale={lado}:{lado}[c];[z][c]overlay={sx}:{sy}:enable='lt(t,{PAUSA - 0.1})'[v]"
-    else:
-        fc += ";[z]null[v]"
-    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex", fc,
-                    "-map", "[v]", "-map", f"{2 if cal.exists() else 1}:a", "-t", str(PAUSA)] + X264 + [str(dst)], check=True)
+          f"crop={w / z:.0f}:{h / z:.0f}:x='{ox:.0f}+14*sin(t*63)':y='{oy:.0f}+14*cos(t*51)',scale={w}:{h},setsar=1[v]")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-t", str(PAUSA), "-i", str(png), "-f", "lavfi", "-i",
+                    "anullsrc=r=48000:cl=stereo", "-filter_complex", fc, "-map", "[v]", "-map", "1:a", "-t", str(PAUSA)]
+                   + X264 + [str(dst)], check=True)
 
 
 def boom(dst):
