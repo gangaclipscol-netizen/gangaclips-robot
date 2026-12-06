@@ -193,15 +193,15 @@ def texto_con_tiempos(pals):
         g.append(p)
         pausa = i + 1 < len(pals) and pals[i + 1][1] - p[2] > 0.7
         if len(g) >= 10 or pausa or re.search(r"[.?!]$", p[0]):
-            lineas.append(f"[{int(g[0][1] // 60)}:{g[0][1] % 60:04.1f}] " + " ".join(w for w, _, _ in g)); g = []
-    if g: lineas.append(f"[{int(g[0][1] // 60)}:{g[0][1] % 60:04.1f}] " + " ".join(w for w, _, _ in g))
+            lineas.append(f"[{g[0][1]:.1f}s] " + " ".join(w for w, _, _ in g)); g = []  # en SEGUNDOS: con m:ss la IA confundía los cortes
+    if g: lineas.append(f"[{g[0][1]:.1f}s] " + " ".join(w for w, _, _ in g))
     return "\n".join(lineas)
 
 
 def plan(idea, pals, total):
     p = ("Eres editor de reels de la campaña de CARLOS ESPARRAGA (empresario español de 22 años que vive en Dubái, "
          "mentor de SMMA con IA). El equipo de la campaña dejó esta IDEA para un clip (los minutos son del vídeo):\n"
-         f"«{idea}»\n\nDuración del vídeo: {total:.0f} s. Transcripción con tiempos:\n{texto_con_tiempos(pals) or '(sin voz: es lifestyle)'}\n\n"
+         f"«{idea}»\n\nDuración del vídeo: {total:.0f} s. Transcripción (tiempos en SEGUNDOS desde el inicio; los minutos de la idea van en m:ss, conviértelos: 2:22 = 142 s):\n{texto_con_tiempos(pals) or '(sin voz: es lifestyle)'}\n\n"
          "Haz el MEJOR reel posible con esa idea:\n"
          "- Respeta los minutos de la idea (pueden ser aproximados). Si junta partes, usa varios tramos.\n"
          "- 15 a 60 s en total. Quita silencios, relleno y lo que no aporta. Que empiece con algo que enganche y "
@@ -639,7 +639,9 @@ def main():
         # los vídeos que ya están en el almacén, sin repetir tramos ya usados (la campaña no paga el mismo clip dos veces)
         import random
         ya = en_almacen()
-        guardados = list(dict.fromkeys(i["archivo"] for i in ideas + fuentes if i["archivo"] + ".mp4" in ya)); random.shuffle(guardados)
+        # primero las fuentes fijas (Carlos hablando en español: YouTube, debate); los vlogs mezclan inglés y ruso
+        guardados = [x for x in dict.fromkeys(i["archivo"] for i in ideas + fuentes) if x + ".mp4" in ya]
+        random.shuffle(guardados); fijas = {f["archivo"] for f in fuentes}; guardados.sort(key=lambda x: x not in fijas)
         for k, arch in enumerate(guardados[:6]):
             if listos >= a.n or a.id: break
             usados = [h.split(":")[2] for h in hechas if h.startswith(f"uso:{arch}:")]
