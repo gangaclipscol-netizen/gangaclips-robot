@@ -501,8 +501,17 @@ def editar(video, plan_, pals, d, dst):
                 if con_pausa:
                     q = d / f"p{len(piezas):03d}.mp4"; pausa(video, p1, q, d); piezas.append(q)
                     pausas.append((t0, t0 + duracion(q))); t0 += duracion(q)
-    (d / "lista.txt").write_text("".join(f"file '{p.name}'\n" for p in piezas))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "lista.txt", "-c", "copy", "junto.mp4"], cwd=d, check=True)
+    # unir RE-CODIFICANDO con tiempos limpios (copiar tal cual desfasaba la pausa congelada y dejaba segundos en negro)
+    w0, h0 = tamano(piezas[0])
+    entradas, fcc = [], ""
+    for k, p in enumerate(piezas):
+        entradas += ["-i", p.name]
+        fcc += (f"[{k}:v]scale={w0}:{h0},setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v{k}];"
+                f"[{k}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{k}];")
+    fcc += "".join(f"[v{k}][a{k}]" for k in range(len(piezas))) + f"concat=n={len(piezas)}:v=1:a=1[v][a]"
+    subprocess.run(["ffmpeg", "-v", "error", "-y"] + entradas + ["-filter_complex", fcc, "-map", "[v]", "-map", "[a]"] + X264 + ["junto.mp4"],
+                   cwd=d, check=True)
+    t0 = duracion(d / "junto.mp4")
     w, h = tamano(d / "junto.mp4")
     vertical = h > w
     # VARIEDAD: cada clip sale con un formato distinto
@@ -563,7 +572,21 @@ def editar(video, plan_, pals, d, dst):
                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-t", f"{t0:.2f}",
                    "-movflags", "+faststart", str(dst)], cwd=d, check=True)
     plan_["estilo"] = estilo
+    control_final(dst)
     return dst
+
+
+def control_final(f):
+    """Antes de mandarlo: nada de pantallas en negro, que se oiga y que dure al menos 20 s. Si falla, NO se entrega."""
+    dur = duracion(f)
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", str(f), "-vf", "blackdetect=d=0.5:pix_th=0.05", "-af", "volumedetect", "-f", "null", "-"],
+                       capture_output=True, text=True).stderr
+    negro = sum(float(x) for x in re.findall(r"black_duration:([\d.]+)", r))
+    vol = float((re.findall(r"mean_volume: (-?[\d.]+) dB", r) or ["-99"])[0])
+    print(f"  control final: {dur:.1f} s · negro {negro:.1f} s · volumen {vol:.1f} dB", flush=True)
+    if dur < 20: raise RuntimeError(f"control final: dura solo {dur:.0f} s")
+    if negro > 0.6: raise RuntimeError(f"control final: {negro:.1f} s en negro")
+    if vol < -30: raise RuntimeError(f"control final: casi no se oye ({vol:.0f} dB)")
 
 
 def entregar(f, idea, r):
