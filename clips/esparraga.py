@@ -204,7 +204,7 @@ def plan(idea, pals, total):
          f"«{idea}»\n\nDuración del vídeo: {total:.0f} s. Transcripción (tiempos en SEGUNDOS desde el inicio; los minutos de la idea van en m:ss, conviértelos: 2:22 = 142 s):\n{texto_con_tiempos(pals) or '(sin voz: es lifestyle)'}\n\n"
          "Haz el MEJOR reel posible con esa idea:\n"
          "- Respeta los minutos de la idea (pueden ser aproximados). Si junta partes, usa varios tramos.\n"
-         "- 15 a 60 s en total. Quita silencios, relleno y lo que no aporta. Que empiece con algo que enganche y "
+         "- 25 a 60 s en total (NUNCA menos de 20 s: un clip de pocos segundos no sirve). Quita silencios, relleno y lo que no aporta. Que empiece con algo que enganche y "
          "termine justo en el remate (la risa, la frase fuerte). PROHIBIDO cortar cuando aún va a seguir hablando: "
          "el último tramo acaba cuando TERMINA la idea completa (la frase final y la reacción), nunca a mitad de una "
          "explicación; si la idea es larga, mejor 60 s completos que 30 s inconclusos.\n"
@@ -238,7 +238,7 @@ def plan(idea, pals, total):
             b = min(total, pals[k][2] + 0.5)
         if b - a >= 1: tramos.append((a, b))
     if not tramos: raise RuntimeError("la IA no dio tramos")
-    while pals and sum(b - a for a, b in tramos) < 15:
+    while pals and sum(b - a for a, b in tramos) < 22:
         a, b = tramos[-1]
         sig = [w for w in pals if w[1] > b]
         if not sig:
@@ -544,7 +544,8 @@ def editar(video, plan_, pals, d, dst):
     animo = plan_.get("musica") or "casual"
     if pausas and animo not in ("top", "funk"): animo = random.choice(["top", "funk"])
     mus = cancion(animo, d)
-    mezcla, n = ["[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voz]"], ["[voz]"]
+    # la voz se normaliza ANTES de mezclar (los móviles graban bajito): así la música nunca la tapa
+    mezcla, n = ["[0:a]aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-16:TP=-1.5[voz]"], ["[voz]"]
     if mus:
         sube = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in pausas) or "0"
         base = 0.11 if con_audio else 0.6
@@ -578,6 +579,10 @@ def entregar(f, idea, r):
                    "Abajo van los dos textos para copiar: 1️⃣ Instagram (además ETIQUETA a Carlos en el post)  2️⃣ TikTok y YouTube", bot=C.BOT)
     C.TG.copiable(ig, bot=C.BOT)
     C.TG.copiable(otras, bot=C.BOT)
+    if ALMACEN:  # copia en el release privado "muestras" para poder revisar cada clip entregado
+        _gh("release", "view", "muestras", "-R", ALMACEN).returncode == 0 or _gh("release", "create", "muestras", "-R", ALMACEN,
+                                                                                  "--title", "Clips entregados", "--notes", "Copias para revisar")
+        _gh("release", "upload", "muestras", str(f), "-R", ALMACEN, "--clobber")
 
 
 def main():
@@ -611,7 +616,10 @@ def main():
             v = bajados[idea["archivo"]] = obtener(idea["archivo"], Path(d) / f"v-{idea['archivo']}.mp4")
         pals = bajados.get(idea["archivo"] + ":pals") or transcripcion(idea["archivo"], v, d)
         bajados[idea["archivo"] + ":pals"] = pals
+        if duracion(v) < 60 or len(pals) < 80:  # tomas sueltas de pocos segundos o sin voz: no dan para un clip hablando
+            raise RuntimeError(f"vídeo muy corto o sin voz ({duracion(v):.0f} s, {len(pals)} palabras)")
         r = plan(idea["idea"], pals, duracion(v))
+        if sum(b - a for a, b in r["tramos"]) < 20: raise RuntimeError("el clip quedaba de menos de 20 s")
         nota, falla = jurado(r, pals)
         print(f"  jurado: {nota}/10 · {falla}", flush=True)
         if nota < 7:  # mejorable: otra versión con la crítica del jurado, y se queda la mejor
@@ -635,17 +643,7 @@ def main():
         print("  ✓ entregado", flush=True)
 
     with tempfile.TemporaryDirectory() as d:
-        for idea in cola:
-            if listos >= a.n: break
-            print(f"idea {idea['id']}: {idea['idea'][:80]}", flush=True)
-            try:
-                hacer(idea, d); listos += 1
-            except Exception as e:
-                print("  x", idea["id"], e, flush=True)
-                if "Drive no dejó" in str(e):  # cupo de descargas de Drive agotado: se reintenta otro día
-                    sin_drive.append(idea["id"]); continue
-                if "queda en reserva" not in str(e): C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
-            if idea["id"] not in hechas: hechas.append(idea["id"])
+        # PRIMERO los vídeos largos de Carlos hablando (YouTube, debate): dan los mejores clips; luego las ideas del equipo
         # NUNCA quedarse sin clip: si no hay ideas nuevas (o Drive no deja bajarlas), la IA busca OTRO momento viral en
         # los vídeos que ya están en el almacén, sin repetir tramos ya usados (la campaña no paga el mismo clip dos veces)
         import random
@@ -665,6 +663,17 @@ def main():
                 hacer(libre, d); listos += 1
             except Exception as e:
                 print("  x", libre["id"], e, flush=True)
+        for idea in cola:
+            if listos >= a.n: break
+            print(f"idea {idea['id']}: {idea['idea'][:80]}", flush=True)
+            try:
+                hacer(idea, d); listos += 1
+            except Exception as e:
+                print("  x", idea["id"], e, flush=True)
+                if "Drive no dejó" in str(e):  # cupo de descargas de Drive agotado: se reintenta otro día
+                    sin_drive.append(idea["id"]); continue
+                if "queda en reserva" not in str(e): C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
+            if idea["id"] not in hechas: hechas.append(idea["id"])
         # mínimo garantizado: si faltan clips, se entregan los mejores de la reserva
         for nota, idea, r in sorted(reserva, key=lambda x: -x[0]):
             if listos >= a.n: break
