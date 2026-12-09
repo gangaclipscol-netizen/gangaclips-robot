@@ -272,11 +272,14 @@ def jurado(r, pals):
     texto = " … ".join(" ".join(w for w, s0, e in pals if s0 >= a - 0.05 and e <= b + 0.05) for a, b in r["tramos"])
     try:
         j = json.loads(re.search(r"\{.*\}", C.ia(
-            "Eres el jurado MÁS EXIGENTE de una campaña de clips de Carlos Esparraga (empresario español en Dubái, mentor de SMMA con IA). "
-            f"Gancho en pantalla: «{r.get('gancho')}». Esto es EXACTAMENTE lo que se oye en el reel:\n«{texto}»\n\n"
-            "Califica 1-10: ¿engancha en los 2 primeros segundos?, ¿se entiende SIN contexto previo?, ¿tiene un remate o dato que "
-            "deja con ganas de comentar?, ¿termina con la idea completa (no a medias)?, ¿deja a Carlos como alguien exitoso? "
-            "Un clip aburrido, confuso, sin remate o cortado = nota baja. "
+            "Eres el jurado de una campaña de clips de Carlos Esparraga (empresario español en Dubái). Juzga como un clipper "
+            "profesional, NO como un crítico literario. "
+            f"Gancho en pantalla: «{r.get('gancho')}». Lo que se oye en el reel (transcripción automática, puede tener errores "
+            f"y frases en inglés):\n«{texto}»\n\n"
+            "El gancho es un marco creativo tipo POV: NO tiene que repetir lo que se dice, basta con que encaje con la situación. "
+            "Las charlas entre amigos, el humor y el lifestyle están bien. "
+            "Califica 1-10 si es un clip publicable e interesante: 8-10 = engancha y tiene un buen momento; 6-7 = correcto; "
+            "por debajo de 5 SOLO si tiene un fallo real: termina cortado a mitad de frase, no se entiende nada, o no pasa nada. "
             'Responde SOLO un JSON {"nota": n, "falla": "qué mejorar en una frase"}'), re.S).group(0))
         return int(j.get("nota") or 0), j.get("falla", "")
     except Exception as e:
@@ -599,7 +602,9 @@ def main():
     cola = [i for i in ideas if i["id"] == a.id] if a.id else [i for i in ideas if i["id"] not in hechas]
     listos, bajados, sin_drive = 0, {}, []
 
-    def hacer(idea, d):
+    reserva = []  # clips que no llegaron a la nota: si al final faltan clips, se entregan los mejores de estos
+
+    def hacer(idea, d, minimo=5):
         """Una idea → clip entregado. Anota en `hechas` los tramos usados de cada vídeo (para no repetirlos)."""
         v = bajados.get(idea["archivo"])
         if not v:
@@ -609,12 +614,18 @@ def main():
         r = plan(idea["idea"], pals, duracion(v))
         nota, falla = jurado(r, pals)
         print(f"  jurado: {nota}/10 · {falla}", flush=True)
-        if nota < 8:  # no convence: otra versión con la crítica del jurado, y se queda la mejor
-            r2 = plan(idea["idea"] + f"\n\nOJO, una primera versión sacó {nota}/10 porque: {falla}. Hazlo MUCHO mejor.", pals, duracion(v))
+        if nota < 7:  # mejorable: otra versión con la crítica del jurado, y se queda la mejor
+            r2 = plan(idea["idea"] + f"\n\nOJO, una primera versión sacó {nota}/10 porque: {falla}. Hazlo mejor.", pals, duracion(v))
             nota2, falla2 = jurado(r2, pals)
             print(f"  jurado (2.º intento): {nota2}/10 · {falla2}", flush=True)
             if nota2 > nota: r, nota, falla = r2, nota2, falla2
-            if nota < 7: raise RuntimeError(f"el jurado lo descartó ({nota}/10): {falla}")
+            if nota < minimo:
+                reserva.append((nota, idea, r))
+                raise RuntimeError(f"queda en reserva ({nota}/10): {falla}")
+        entregar_plan(idea, r, d)
+
+    def entregar_plan(idea, r, d):
+        v, pals = bajados[idea["archivo"]], bajados[idea["archivo"] + ":pals"]
         print(f"  tramos {r['tramos']} · momentos 💀 {r['momentos']} · gancho «{r['gancho']}» · {r.get('puntaje')}/10", flush=True)
         t = Path(d) / idea["id"]; t.mkdir()
         f = editar(v, r, pals, t, t / f"carlos-{idea['id']}.mp4")
@@ -633,7 +644,7 @@ def main():
                 print("  x", idea["id"], e, flush=True)
                 if "Drive no dejó" in str(e):  # cupo de descargas de Drive agotado: se reintenta otro día
                     sin_drive.append(idea["id"]); continue
-                C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
+                if "queda en reserva" not in str(e): C.avisar("esparraga", f"🥦 Carlos Esparraga: no pude hacer la idea «{idea['id']}» ({str(e)[:150]}). Sigo con la siguiente.")
             if idea["id"] not in hechas: hechas.append(idea["id"])
         # NUNCA quedarse sin clip: si no hay ideas nuevas (o Drive no deja bajarlas), la IA busca OTRO momento viral en
         # los vídeos que ya están en el almacén, sin repetir tramos ya usados (la campaña no paga el mismo clip dos veces)
@@ -642,7 +653,7 @@ def main():
         # primero las fuentes fijas (Carlos hablando en español: YouTube, debate); los vlogs mezclan inglés y ruso
         guardados = [x for x in dict.fromkeys(i["archivo"] for i in ideas + fuentes) if x + ".mp4" in ya]
         random.shuffle(guardados); fijas = {f["archivo"] for f in fuentes}; guardados.sort(key=lambda x: x not in fijas)
-        for k, arch in enumerate(guardados[:6]):
+        for k, arch in enumerate(guardados[:12]):  # TODO el material guardado (máx. 12 vídeos por vuelta)
             if listos >= a.n or a.id: break
             usados = [h.split(":")[2] for h in hechas if h.startswith(f"uso:{arch}:")]
             libre = {"id": f"libre-{arch[:6]}-{len(usados)}", "archivo": arch,
@@ -654,6 +665,14 @@ def main():
                 hacer(libre, d); listos += 1
             except Exception as e:
                 print("  x", libre["id"], e, flush=True)
+        # mínimo garantizado: si faltan clips, se entregan los mejores de la reserva
+        for nota, idea, r in sorted(reserva, key=lambda x: -x[0]):
+            if listos >= a.n: break
+            print(f"de la reserva: {idea['id']} ({nota}/10)", flush=True)
+            try:
+                entregar_plan(idea, r, d); listos += 1
+            except Exception as e:
+                print("  x", idea["id"], e, flush=True)
     est.write_text(json.dumps(hechas, indent=1, ensure_ascii=False), encoding="utf-8")
     if listos < a.n:  # nunca quedarse callado: avisar por qué no llegó el clip
         C.TG.texto(f"🥦 Carlos Esparraga: esta vez no pude hacer {a.n - listos} clip(s). "
