@@ -262,7 +262,7 @@ def plan(idea, pals, total):
         cerca = [w for w in pals if abs(w[2] - m) <= 1.5]
         if cerca: m = min(cerca, key=lambda w: (not re.search(r"[.?!…,]$", w[0]), abs(w[2] - m)))[2] + 0.05
         if any(a + 1 < m <= b for a, b in tramos) and all(abs(m - x) >= 4 for x in ms): ms.append(m)
-    r["momentos"] = ms[:3]
+    r["momentos"] = []  # sin pausas en B/N: a Nicolás no le gustaron, el clip va sencillo
     return r
 
 
