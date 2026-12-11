@@ -517,6 +517,7 @@ def editar(video, plan_, pals, d, dst):
     # VARIEDAD: cada clip sale con un formato distinto
     estilo = plan_.get("estilo") or random.choices(["partida", "clasico", "completo"], [5, 2, 3])[0]
     if vertical and estilo == "clasico": estilo = "completo"
+    if not vertical and estilo == "completo": estilo = "clasico"  # SIN zoom: un vídeo horizontal nunca se recorta a pantalla completa
     extra = []  # entradas extra de vídeo (el B-roll)
     if estilo == "partida":
         br = broll(d)
@@ -525,11 +526,10 @@ def editar(video, plan_, pals, d, dst):
     cx = sorted(c[0] for c in cs)[len(cs) // 2] if cs else w / 2  # dónde está Carlos (para no cortarle la cara)
     print(f"  formato: {estilo} · pausas 💀: {len(pausas)}", flush=True)
     if estilo == "partida":  # arriba el clip, abajo lifestyle de Carlos, el POV en la franja del medio
-        ht = 1000
-        if vertical: arriba = f"[0:v]crop=iw:'min(ih,iw*{ht}/{W})':0:'(ih-oh)/4',scale={W}:{ht},setsar=1[top]"
-        else:
-            cw = min(w, round(h * W / ht)); x0 = int(min(max(cx - cw / 2, 0), w - cw))
-            arriba = f"[0:v]crop={cw}:{h}:{x0}:0,scale={W}:{ht},setsar=1[top]"
+        if vertical:
+            ht = 1000; arriba = f"[0:v]scale={W}:-2,crop={W}:'min(ih,{ht})':0:'(ih-oh)/4',scale={W}:{ht},setsar=1[top]"
+        else:  # el plano entero, sin recortar (el zoom dejaba las caras cortadas)
+            ht = round(W * h / w / 2) * 2; arriba = f"[0:v]scale={W}:{ht},setsar=1[top]"
         fc = (f"{arriba};[2:v]scale={W}:{H - ht}:force_original_aspect_ratio=increase,crop={W}:{H - ht},fps=30,setsar=1[bot];"
               f"[top][bot]vstack=inputs=2:shortest=1[x]")
         extra = ["-stream_loop", "-1", "-i", br.name]
@@ -540,9 +540,9 @@ def editar(video, plan_, pals, d, dst):
             cw = min(w, round(h * W / H)); x0 = int(min(max(cx - cw / 2, 0), w - cw))
             fc = f"[0:v]crop={cw}:{h}:{x0}:0,scale={W}:{H},setsar=1[x]"
         placa(plan_["gancho"], d / "placa.png", "caja", 0, bool(plan_.get("impactante"))); margen = 470
-    else:  # clásico: recorte 4:3 al centro sobre negro
-        hv = round(W * 3 / 4); yv = (H - hv) // 2 - 60
-        fc = (f"[0:v]crop='min(iw,ih*4/3)':ih,scale={W}:{hv},setsar=1[m];color=black:s={W}x{H}:r=30[bg];"
+    else:  # clásico: el plano entero (sin recortar ni zoom) sobre negro
+        hv = round(W * h / w / 2) * 2; yv = (H - hv) // 2 - 60
+        fc = (f"[0:v]scale={W}:{hv},setsar=1[m];color=black:s={W}x{H}:r=30[bg];"
               f"[bg][m]overlay=0:{yv}:shortest=1[x]"); margen = H - (yv + hv) - 190
         placa(plan_["gancho"], d / "placa.png", "negro", yv, bool(plan_.get("impactante")))
     subtitulos(corregir(subs), d / "subs.ass", margen, pausas)
